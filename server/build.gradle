@@ -37,17 +37,30 @@ android {
         dependsOn 'deleteServer'
         dependsOn("assemble${buildType}")
 
-        def release_file = 'build/outputs/apk/release/server-release-unsigned.apk'
-        def debug_file = 'build/outputs/apk/debug/server-debug.apk'
-        def file_dest = '../app/src/main/assets/'
+        into file('../app/src/main/assets/')
 
-        if (buildType == "Debug") {
-            from file(debug_file)
-            into file(file_dest)
-        } else {
-            from file(release_file)
-            into file(file_dest)
+        // Resolve the built server APK lazily (at execution time). AGP names it
+        // 'server-release-unsigned.apk' when unsigned, but 'server-release.apk'
+        // when a signing config (or -Pandroid.injected.signing.*) applies — so
+        // accept either name instead of hardcoding one and silently copying
+        // nothing (which produced APKs without assets/scrcpy-server.jar).
+        from {
+            def lower = buildType.toLowerCase()
+            def dir = file("build/outputs/apk/${lower}")
+            def candidates = [
+                    new File(dir, "server-${lower}-unsigned.apk"),
+                    new File(dir, "server-${lower}.apk"),
+            ]
+            def found = candidates.find { it.isFile() }
+            if (found == null) {
+                throw new GradleException(
+                        "copyServer: no ${buildType} server APK found in ${dir} " +
+                        "(looked for: ${candidates*.name}). Did assemble${buildType} run?")
+            }
+            println "copyServer: using ${found.name}"
+            found
         }
+
         rename { fileName ->
             'scrcpy-server.jar'
         }
