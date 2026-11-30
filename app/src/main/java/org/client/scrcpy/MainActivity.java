@@ -2,6 +2,7 @@ package org.client.scrcpy;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
@@ -135,6 +136,9 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
 
     private boolean autoResolutionEnabled = false;
     private ResolutionHelper.LimitSource resolutionLimitSource = null;
+
+    /** Result of the last scrcpy CLI argument parse (see {@link ScrcpyCliParser}). */
+    private ScrcpyCliParser.Result cliResult = new ScrcpyCliParser.Result();
 
     private volatile boolean statusMonitorActive = false;
     private volatile int statusCheckGeneration = 0;
@@ -338,6 +342,15 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
                     + " codec=" + videoCodec
                     + " encoder=" + videoEncoder
                     + " fps=" + videoFrameRate);
+            // scrcpy CLI arguments: stop on parse errors, show --help/--version
+            if (cliGuard()) {
+                startStatusMonitor();
+                return;
+            }
+            warnIgnoredCliOptions();
+            if (cliResult != null && !cliResult.applied.isEmpty()) {
+                Log.i("Scrcpy", "CLI overrides applied: " + cliResult.applied);
+            }
             if (UsbShellCompat.isUsbSelection(serverAdr)) {
                 connectViaUsb();
             } else {
@@ -347,6 +360,10 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
         Button rebootButton = findViewById(R.id.button_reboot);
         if (rebootButton != null) {
             rebootButton.setOnClickListener(v -> confirmRebootRemoteDevice());
+        }
+        View cliHelpButton = findViewById(R.id.btn_cli_help);
+        if (cliHelpButton != null) {
+            cliHelpButton.setOnClickListener(v -> showCliHelpDialog());
         }
         Button powerOffButton = findViewById(R.id.button_power_off);
         if (powerOffButton != null) {
@@ -587,6 +604,11 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
 
         EditText encoderEdit = findViewById(R.id.editText_video_encoder);
         encoderEdit.setText(PreUtils.get(context, Constant.PREFERENCE_VIDEO_ENCODER, ""));
+
+        EditText cliEdit = findViewById(R.id.editText_cli_args);
+        if (cliEdit != null) {
+            cliEdit.setText(PreUtils.get(context, Constant.PREFERENCE_CLI_ARGS, ""));
+        }
 
         if (aSwitch0.isChecked()) {
             aSwitch1.setClickable(false);
@@ -851,6 +873,131 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
         delayControl = getResources().getIntArray(R.array.options_delay_values)[delayControlSpinner.getSelectedItemPosition()];
         videoEncoder = encoderEdit.getText() == null ? "" : encoderEdit.getText().toString().trim();
         PreUtils.put(context, Constant.PREFERENCE_VIDEO_ENCODER, videoEncoder);
+
+        // scrcpy CLI arguments: parse and override the GUI values.
+        EditText cliEdit = findViewById(R.id.editText_cli_args);
+        String cliText = (cliEdit == null || cliEdit.getText() == null)
+                ? "" : cliEdit.getText().toString().trim();
+        PreUtils.put(context, Constant.PREFERENCE_CLI_ARGS, cliText);
+        cliResult = ScrcpyCliParser.parse(cliText);
+        applyCliOverrides();
+    }
+
+    /**
+     * Apply scrcpy CLI overrides on top of the values read from the GUI.
+     * Explicit command line arguments always win over spinner/switch values.
+     */
+    private void applyCliOverrides() {
+        if (cliResult == null || cliResult.error != null || cliResult.help || cliResult.version) {
+            return;
+        }
+        if (cliResult.maxSize > 0) {
+            screenHeight = cliResult.maxSize;
+            screenWidth = cliResult.maxSize;
+        }
+        if (cliResult.bitRate > 0) {
+            videoBitrate = cliResult.bitRate;
+        }
+        if (cliResult.frameRate > 0) {
+            videoFrameRate = cliResult.frameRate;
+        }
+        if (cliResult.videoCodec != null) {
+            videoCodec = cliResult.videoCodec;
+        }
+        if (cliResult.videoEncoder != null) {
+            videoEncoder = cliResult.videoEncoder;
+            PreUtils.put(context, Constant.PREFERENCE_VIDEO_ENCODER, videoEncoder);
+        }
+        if (Boolean.TRUE.equals(cliResult.noAudio)) {
+            Switch audioSwitch = findViewById(R.id.switch_audio_enable);
+            if (audioSwitch != null) {
+                audioSwitch.setChecked(false);
+            }
+            PreUtils.put(context, Constant.AUDIO_FORWARD, false);
+        }
+        if (Boolean.TRUE.equals(cliResult.noControl)) {
+            Switch noControlSwitch = findViewById(R.id.switch0);
+            Switch navSwitch = findViewById(R.id.switch1);
+            if (noControlSwitch != null) {
+                noControlSwitch.setChecked(true);
+            }
+            if (navSwitch != null) {
+                navSwitch.setClickable(false);
+                navSwitch.setTextColor(Color.GRAY);
+            }
+            PreUtils.put(context, Constant.CONTROL_NO, true);
+        }
+    }
+
+    /**
+     * Abort the connect flow when the scrcpy CLI arguments contain an error,
+     * or show help/version instead of connecting.
+     *
+     * @return true when the caller must abort
+     */
+    private boolean cliGuard() {
+        if (cliResult == null) {
+            return false;
+        }
+        if (cliResult.error != null) {
+            Toast.makeText(context, "scrcpy CLI error: " + cliResult.error, Toast.LENGTH_LONG).show();
+            return true;
+        }
+        if (cliResult.help) {
+            // Consume the flag: --help must not block later auto-reconnects.
+            cliResult.help = false;
+            showCliHelpDialog();
+            return true;
+        }
+        if (cliResult.version) {
+            cliResult.version = false;
+            Toast.makeText(context, "scrcpy-android-client " + BuildConfig.VERSION_NAME,
+                    Toast.LENGTH_SHORT).show();
+            return true;
+        }
+        return false;
+    }
+
+    /** Show the list of scrcpy CLI arguments supported by this client. */
+    private void showCliHelpDialog() {
+        try {
+            ScrollView scroll = new ScrollView(this);
+            TextView tv = new TextView(this);
+            float density = getResources().getDisplayMetrics().density;
+            int pad = (int) (16 * density);
+            tv.setPadding(pad, pad / 2, pad, pad / 2);
+            tv.setTextSize(12);
+            tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+            tv.setText(ScrcpyCliParser.helpText());
+            scroll.addView(tv);
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.cli_help_title)
+                    .setView(scroll)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+        } catch (Exception e) {
+            Log.e("Scrcpy", "Failed to show CLI help", e);
+        }
+    }
+
+    /** Warn (once per press) about recognized-but-unsupported scrcpy options. */
+    private void warnIgnoredCliOptions() {
+        if (cliResult == null || cliResult.error != null || cliResult.ignored.isEmpty()) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        int shown = Math.min(cliResult.ignored.size(), 4);
+        for (int i = 0; i < shown; i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(cliResult.ignored.get(i));
+        }
+        if (cliResult.ignored.size() > shown) {
+            sb.append(", …");
+        }
+        Toast.makeText(context, "Ignored (not supported by this server): " + sb,
+                Toast.LENGTH_LONG).show();
     }
 
     private String[] getHistoryList() {
@@ -1316,6 +1463,11 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
     }
 
     private void connectScrcpyServer(String serverAdr) {
+        // scrcpy CLI arguments must be valid before starting a session
+        if (cliGuard()) {
+            startStatusMonitor();
+            return;
+        }
         if (!TextUtils.isEmpty(serverAdr)) {
             saveHistory(serverAdr);  // 保存到历史记录
             String[] serverInfo = Util.getServerHostAndPort(serverAdr);
@@ -1334,6 +1486,11 @@ public class MainActivity extends Activity implements Scrcpy.ServiceCallbacks, S
                     resolutionLimitSource = autoResolution.limitSource;
                     final String resolutionMessage = formatResolutionMessage(autoResolution, false);
                     ThreadUtils.post(() -> updateResolutionInfoText(resolutionMessage));
+                }
+                // scrcpy CLI -m/--max-size always wins over the auto resolution
+                if (cliResult != null && cliResult.maxSize > 0) {
+                    screenHeight = cliResult.maxSize;
+                    screenWidth = cliResult.maxSize;
                 }
                 Options options = new Options();
                 options.setIp(Scrcpy.LOCAL_IP);

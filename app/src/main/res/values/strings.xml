@@ -23,10 +23,17 @@
     <string name="action_adb_shell">ADB Shell</string>
     <string name="action_adb_terminal">ADB Terminal / Pair</string>
     <string name="dialog_adb_terminal_title">ADB Terminal (Pair / Commands)</string>
-    <string name="dialog_adb_terminal_subtitle">Run adb commands directly (pair, connect, devices, tcpip)</string>
+    <string name="dialog_adb_terminal_subtitle">Run any adb command — pair, connect, shell, push, pull, install, logcat, forward… Autocomplete available.</string>
     <string name="dialog_adb_terminal_hint">e.g. pair 192.168.1.5:37000 123456</string>
     <string name="dialog_adb_terminal_run">Run</string>
+    <string name="dialog_adb_terminal_stop">Stop</string>
+    <string name="dialog_adb_terminal_commands">Cmds</string>
     <string name="dialog_adb_terminal_apply_ip">Use as Target</string>
+
+    <string name="label_cli_args">scrcpy CLI arguments (optional)</string>
+    <string name="hint_cli_args">e.g. -m 1280 -b 4M --max-fps 30 --video-codec h265 --no-audio</string>
+    <string name="action_cli_help">Supported options</string>
+    <string name="cli_help_title">scrcpy CLI arguments</string>
     <string name="adb_shell_title">ADB Shell</string>
     <string name="adb_shell_hint">adb command, e.g. devices / shell ls</string>
     <string name="adb_shell_run">Run</string>

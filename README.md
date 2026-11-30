@@ -81,3 +81,44 @@ so force-pushes there can't break it.
 > [`build-adb.yml`](.github/workflows/build-adb.yml) and
 > [`build-adb-34.yml`](.github/workflows/build-adb-34.yml).
 
+## Full ADB command support
+
+The bundled `libadb.so` is the full AOSP adb binary, so **every adb command
+that works on a Windows PC also works in this app**. Open
+**ADB Terminal / Pair** and either:
+
+- type any command with **autocomplete** (over ~150 templates: `pair`,
+  `connect`, `devices -l`, `shell …`, `push`, `pull`, `install`, `logcat`,
+  `forward`, `reverse`, `tcpip`, `mdns`, `reboot`, `getprop`, `dumpsys`,
+  `settings`, `input`, `uiautomator`, …), or
+- tap **Cmds** to open the full command picker.
+
+Long-running commands (`logcat`, `top`, …) can be stopped with the **Stop**
+button; `shell` opens the interactive ADB Shell screen.
+
+## scrcpy CLI arguments
+
+The **scrcpy CLI arguments** field on the main screen accepts the same
+command-line syntax as the official desktop scrcpy client. Arguments override
+the GUI dropdowns. Supported:
+
+```
+-m, --max-size <value>        limit width/height (e.g. 800)
+-b, --video-bit-rate <value>  bitrate: 8M, 2000K or 8000000
+--max-fps <value>             limit framerate (e.g. 30)
+--video-codec <name>          h264 or h265
+--video-encoder <name>        MediaCodec encoder name
+--no-audio                    disable audio forwarding
+--force-adb-forward           always use adb forward (default here)
+-n, --no-control              read-only mirror
+-h, --help                    list supported arguments
+-v, --version                 show version
+```
+
+Example: `-m 1280 -b 4M --max-fps 30 --video-codec h265 --no-audio`
+
+All other official scrcpy options (`--record`, `--window-title`, `--serial`,
+`--crop`, `--camera-*`, …) are accepted but ignored, because the server
+bundled in this fork does not implement them; unknown options report an error
+before connecting.
+

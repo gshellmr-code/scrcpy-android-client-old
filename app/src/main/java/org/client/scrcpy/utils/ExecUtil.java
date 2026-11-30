@@ -187,6 +187,21 @@ public class ExecUtil {
         void onComplete(int exitCode);
     }
 
+    /** Process started by {@link #execAdbWithListener}, if currently running. */
+    private static volatile Process currentAdbProcess;
+
+    /**
+     * Kill the adb process started by {@link #execAdbWithListener} (if any).
+     * Used to stop long-running commands such as {@code logcat} from the
+     * terminal UI. No-op when nothing is running.
+     */
+    public static void killCurrentAdb() {
+        Process process = currentAdbProcess;
+        if (process != null) {
+            process.destroy();
+        }
+    }
+
     public static int execAdbWithListener(String[] cmd, Map<String, String> env, File workDir, AdbOutputListener listener) {
         Process process = null;
         try {
@@ -196,6 +211,7 @@ public class ExecUtil {
                 envs.put(s, env.get(s));
             }
             process = processBuilder.start();
+            currentAdbProcess = process;
 
             try {
                 process.getOutputStream().close();
@@ -227,6 +243,9 @@ public class ExecUtil {
         } finally {
             if (process != null) {
                 process.destroy();
+                if (currentAdbProcess == process) {
+                    currentAdbProcess = null;
+                }
             }
         }
     }

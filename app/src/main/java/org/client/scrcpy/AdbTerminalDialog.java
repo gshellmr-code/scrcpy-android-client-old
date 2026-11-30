@@ -1,7 +1,9 @@
 package org.client.scrcpy;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
@@ -13,8 +15,9 @@ import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.Window;
 import android.view.inputmethod.EditorInfo;
+import android.widget.ArrayAdapter;
+import android.widget.AutoCompleteTextView;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -41,11 +44,14 @@ public class AdbTerminalDialog extends Dialog {
     private TextView consoleOutput;
     private ScrollView consoleScroll;
     private ProgressBar consoleProgress;
-    private EditText editCommand;
+    private AutoCompleteTextView editCommand;
     private Button btnRun;
+    private Button btnCmdList;
     private LinearLayout layoutApplyIp;
     private TextView tvDetectedIp;
     private Button btnApplyIp;
+
+    private boolean running = false;
 
     private final SpannableStringBuilder consoleBuffer = new SpannableStringBuilder();
 
@@ -83,6 +89,7 @@ public class AdbTerminalDialog extends Dialog {
         consoleProgress = findViewById(R.id.console_progress);
         editCommand = findViewById(R.id.edit_command);
         btnRun = findViewById(R.id.btn_run);
+        btnCmdList = findViewById(R.id.btn_cmd_list);
         layoutApplyIp = findViewById(R.id.layout_apply_ip);
         tvDetectedIp = findViewById(R.id.tv_detected_ip);
         btnApplyIp = findViewById(R.id.btn_apply_ip);
@@ -92,11 +99,31 @@ public class AdbTerminalDialog extends Dialog {
             closeBtn.setOnClickListener(v -> dismiss());
         }
 
-        btnRun.setOnClickListener(v -> runCurrentCommand());
+        // Autocomplete over the full adb command catalog (same commands as a PC).
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(activity,
+                android.R.layout.simple_dropdown_item_1line, AdbCommandCatalog.COMMANDS);
+        editCommand.setAdapter(adapter);
+        editCommand.setThreshold(1);
+
+        // Run toggles to Stop while a command is running (e.g. logcat).
+        btnRun.setOnClickListener(v -> {
+            if (running) {
+                appendLine("[Stopping …]", COLOR_INFO);
+                ExecUtil.killCurrentAdb();
+            } else {
+                runCurrentCommand();
+            }
+        });
+
+        if (btnCmdList != null) {
+            btnCmdList.setOnClickListener(v -> showCommandList());
+        }
 
         editCommand.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO) {
-                runCurrentCommand();
+                if (!running) {
+                    runCurrentCommand();
+                }
                 return true;
             }
             return false;
@@ -104,9 +131,23 @@ public class AdbTerminalDialog extends Dialog {
 
         setupChips();
 
-        appendLine("ADB Ready. Type commands (e.g., pair, connect, devices)\n", COLOR_INFO);
+        appendLine("ADB Ready. Type any adb command (autocomplete on), e.g. pair, connect, shell, push, logcat\n", COLOR_INFO);
         // Automatically run 'devices' on open so user sees current state
         executeCommand("devices");
+    }
+
+    /** Full adb command picker (every command that works on a Windows PC). */
+    private void showCommandList() {
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.dialog_adb_terminal_commands)
+                .setItems(AdbCommandCatalog.COMMANDS, (dialog, which) -> {
+                    String cmd = AdbCommandCatalog.COMMANDS[which];
+                    editCommand.setText(cmd);
+                    editCommand.setSelection(editCommand.getText().length());
+                    editCommand.requestFocus();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     private void setupChips() {
@@ -167,6 +208,9 @@ public class AdbTerminalDialog extends Dialog {
     }
 
     private void runCurrentCommand() {
+        if (running) {
+            return;
+        }
         String cmd = editCommand.getText().toString().trim();
         if (TextUtils.isEmpty(cmd)) {
             return;
@@ -176,6 +220,18 @@ public class AdbTerminalDialog extends Dialog {
     }
 
     private void executeCommand(String cmd) {
+        // Interactive shell is a full screen of its own (stdin is required).
+        if ("shell".equals(cmd.trim())) {
+            dismiss();
+            try {
+                Intent intent = new Intent(activity, AdbShellActivity.class);
+                intent.putExtra(AdbShellActivity.EXTRA_DEVICE, defaultTargetIp);
+                activity.startActivity(intent);
+            } catch (Exception e) {
+                Toast.makeText(activity, "Shell failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
         setRunningState(true);
         appendLine("$ adb " + cmd, COLOR_CMD);
 
@@ -231,13 +287,25 @@ public class AdbTerminalDialog extends Dialog {
     }
 
     private void setRunningState(boolean running) {
+        this.running = running;
         if (consoleProgress != null) {
             consoleProgress.setVisibility(running ? View.VISIBLE : View.GONE);
         }
         if (btnRun != null) {
-            btnRun.setEnabled(!running);
-            btnRun.setText(running ? "..." : activity.getString(R.string.dialog_adb_terminal_run));
+            // Stay enabled while running so long commands (logcat, top, …)
+            // can be stopped; the label switches between Run and Stop.
+            btnRun.setEnabled(true);
+            btnRun.setText(running
+                    ? activity.getString(R.string.dialog_adb_terminal_stop)
+                    : activity.getString(R.string.dialog_adb_terminal_run));
         }
+    }
+
+    @Override
+    public void dismiss() {
+        // Closing the terminal must not leave a running adb process behind.
+        ExecUtil.killCurrentAdb();
+        super.dismiss();
     }
 
     private void appendLine(String line, int color) {
