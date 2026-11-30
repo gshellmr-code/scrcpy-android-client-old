@@ -39,13 +39,19 @@ android {
 
         into file('../app/src/main/assets/')
 
-        // Resolve the built server APK lazily (at execution time). AGP names it
-        // 'server-release-unsigned.apk' when unsigned, but 'server-release.apk'
-        // when a signing config (or -Pandroid.injected.signing.*) applies — so
-        // accept either name instead of hardcoding one and silently copying
-        // nothing (which produced APKs without assets/scrcpy-server.jar).
-        from {
-            def lower = buildType.toLowerCase()
+        // AGP names the server APK 'server-release-unsigned.apk' when unsigned,
+        // but 'server-release.apk' when a signing config (or
+        // -Pandroid.injected.signing.*, used by CI) applies. Use a lazy fileTree
+        // (a closure source would be evaluated during dependency resolution,
+        // before assembleRelease has run, and fail), then verify at execution
+        // time so a missing APK can never silently produce an asset-less app APK.
+        def lower = buildType.toLowerCase()
+        from(fileTree("build/outputs/apk/${lower}") {
+            include "server-${lower}.apk"
+            include "server-${lower}-unsigned.apk"
+        })
+
+        doFirst {
             def dir = file("build/outputs/apk/${lower}")
             def candidates = [
                     new File(dir, "server-${lower}-unsigned.apk"),
@@ -57,8 +63,7 @@ android {
                         "copyServer: no ${buildType} server APK found in ${dir} " +
                         "(looked for: ${candidates*.name}). Did assemble${buildType} run?")
             }
-            println "copyServer: using ${found.name}"
-            found
+            println "copyServer: using ${found.name} -> assets/scrcpy-server.jar"
         }
 
         rename { fileName ->
